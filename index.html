@@ -4,7 +4,148 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>manga-tracker</title>
+    <meta name="theme-color" content="#131110" />
+    <meta name="description" content="NexusList — track your manga, manhua and manhwa reading progress." />
+    <script>
+      // Apply the saved theme + custom accent before first paint (no flash):
+      // saved choice wins, legacy 'dark'/'light' map to Ink/Paper, otherwise
+      // follow the OS. Accent derivation mirrors deriveAccentVars in
+      // src/App.jsx. Kept guarded so it can never block boot.
+      (function () {
+        var THEMES = {
+          ink: ['dark', '#131110', '#1a1714'],
+          paper: ['light', '#f6f0e6', '#fffaf1'],
+          midnight: ['dark', '#0a0e1f', '#121831'],
+          sakura: ['light', '#fdf1f3', '#fffafb'],
+          forest: ['dark', '#0d1712', '#14231a'],
+          ocean: ['light', '#eaf5f6', '#f8fdfd'],
+          sunset: ['dark', '#1d1020', '#2a1730'],
+          mono: ['light', '#f4f4f2', '#ffffff']
+        };
+        var theme = 'ink';
+        var accent = null;
+        try {
+          var saved = window.localStorage.getItem('nexuslist-theme');
+          if (saved === 'dark') saved = 'ink';
+          if (saved === 'light') saved = 'paper';
+          if (saved && THEMES[saved]) theme = saved;
+          else if (window.matchMedia('(prefers-color-scheme: light)').matches) theme = 'paper';
+          var savedAccent = window.localStorage.getItem('nexuslist-accent');
+          if (savedAccent && /^#[0-9a-f]{6}$/i.test(savedAccent)) accent = savedAccent.toLowerCase();
+        } catch (e) { /* storage/media unavailable — stay Ink */ }
+        var mode = THEMES[theme][0];
+        var bg = THEMES[theme][1];
+        var raised = THEMES[theme][2];
+        var rootEl = document.documentElement;
+        rootEl.dataset.theme = theme;
+        rootEl.style.colorScheme = mode;
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', bg);
+        if (!accent) return;
+        function rgb(hex) {
+          var n = parseInt(hex.slice(1), 16);
+          return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+        }
+        function hex(c) {
+          return '#' + c.map(function (v) {
+            return Math.round(Math.min(255, Math.max(0, v))).toString(16).padStart(2, '0');
+          }).join('');
+        }
+        function lum(h) {
+          var c = rgb(h).map(function (v) {
+            var x = v / 255;
+            return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+          });
+          return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        }
+        function contrast(a, b) {
+          var hi = Math.max(lum(a), lum(b));
+          var lo = Math.min(lum(a), lum(b));
+          return (hi + 0.05) / (lo + 0.05);
+        }
+        function blend(fg, bgHex, alpha) {
+          var f = rgb(fg);
+          var b = rgb(bgHex);
+          return hex(f.map(function (v, i) { return alpha * v + (1 - alpha) * b[i]; }));
+        }
+        function rgba(h, alpha) {
+          var c = rgb(h);
+          return 'rgba(' + c[0] + ', ' + c[1] + ', ' + c[2] + ', ' + alpha + ')';
+        }
+        function shift(h, delta) {
+          var c = rgb(h).map(function (v) { return v / 255; });
+          var max = Math.max(c[0], c[1], c[2]);
+          var min = Math.min(c[0], c[1], c[2]);
+          var l = (max + min) / 2;
+          if (max === min) {
+            var v = Math.min(1, Math.max(0, l + delta)) * 255;
+            return hex([v, v, v]);
+          }
+          var d = max - min;
+          var s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+          var hue;
+          if (max === c[0]) hue = ((c[1] - c[2]) / d + (c[1] < c[2] ? 6 : 0)) / 6;
+          else if (max === c[1]) hue = ((c[2] - c[0]) / d + 2) / 6;
+          else hue = ((c[0] - c[1]) / d + 4) / 6;
+          var nextL = Math.min(1, Math.max(0, l + delta));
+          var q = nextL < 0.5 ? nextL * (1 + s) : nextL + s - nextL * s;
+          var p = 2 * nextL - q;
+          function channel(t) {
+            var x = t;
+            if (x < 0) x += 1;
+            if (x > 1) x -= 1;
+            if (x < 1 / 6) return p + (q - p) * 6 * x;
+            if (x < 1 / 2) return q;
+            if (x < 2 / 3) return p + (q - p) * (2 / 3 - x) * 6;
+            return p;
+          }
+          return hex([channel(hue + 1 / 3), channel(hue), channel(hue - 1 / 3)].map(function (v) { return v * 255; }));
+        }
+        var dark = mode === 'dark';
+        var dir = dark ? 1 : -1;
+        var strong = accent;
+        for (var s = 0; s < 25; s++) {
+          if (Math.max(contrast('#14100d', strong), contrast('#ffffff', strong)) >= 4.6) break;
+          strong = shift(strong, dir * 0.02);
+        }
+        var hover = strong;
+        var onAccent = '#ffffff';
+        var best = -1;
+        var shifts = [dir * 0.07, dir * 0.04, -dir * 0.04, 0];
+        for (var i = 0; i < shifts.length; i++) {
+          var candidateHover = shift(strong, shifts[i]);
+          var texts = ['#14100d', '#ffffff'];
+          for (var j = 0; j < texts.length; j++) {
+            var score = Math.min(contrast(texts[j], strong), contrast(texts[j], candidateHover));
+            if (score > best) { best = score; hover = candidateHover; onAccent = texts[j]; }
+          }
+          if (best >= 4.5) break;
+        }
+        var softBg = blend(accent, raised, dark ? 0.14 : 0.12);
+        var accentText = accent;
+        for (var k = 0; k < 40; k++) {
+          if (contrast(accentText, bg) >= 4.5 && contrast(accentText, raised) >= 4.5 && contrast(accentText, softBg) >= 4.5) break;
+          accentText = shift(accentText, dir * 0.03);
+        }
+        var vars = {
+          '--accent': accent,
+          '--accent-strong': strong,
+          '--accent-hover': hover,
+          '--on-accent': onAccent,
+          '--accent-text': accentText,
+          '--accent-soft': rgba(accent, dark ? 0.14 : 0.12),
+          '--accent-border': rgba(accent, 0.55),
+          '--accent-border-soft': rgba(accent, 0.45),
+          '--accent-shadow': rgba(accent, dark ? 0.28 : 0.22),
+          '--accent-shadow-strong': rgba(accent, dark ? 0.35 : 0.28),
+          '--glow-accent': rgba(accent, 0.1),
+          '--glow-accent-strong': rgba(accent, 0.13),
+          '--focus': accentText
+        };
+        for (var name in vars) rootEl.style.setProperty(name, vars[name]);
+      })();
+    </script>
+    <title>NexusList — your reading shelf</title>
   </head>
   <body>
     <div id="root"></div>

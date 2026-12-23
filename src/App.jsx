@@ -13,6 +13,8 @@ const SORT_OPTIONS = [
   { value: 'type', label: 'Type' },
   { value: 'status', label: 'Status' },
 ]
+const TYPE_OPTIONS = TYPES.map(t => ({ value: t, label: t }))
+const STATUS_OPTIONS = STATUSES.map(s => ({ value: s, label: s }))
 const PREFS_KEY = 'nexuslist-shelf-prefs-v1'
 // Filter chips start collapsed on phones (they ate half the first screen)
 // and expanded on wider screens; the user's toggle choice is then remembered.
@@ -126,6 +128,154 @@ function SeriesTitle({ title, className, onClick }) {
         </span>
       )}
     </>
+  )
+}
+
+// Custom dropdown replacing every native <select>: the browser's own arrow
+// sat jammed against the pill edge and its options list rendered in OS
+// style, clashing with the themed UI. This one matches the theme picker
+// panel (tokens, radius, shadow) in all themes + custom accent, with a
+// balanced chevron inset. Full listbox keyboard pattern: arrows/Home/End
+// move, Enter/Space select, Escape closes and refocuses the button,
+// type-ahead jumps by first letters, outside click / Tab close.
+function Dropdown({ value, options, onChange, ariaLabel, variant = 'field' }) {
+  const [open, setOpen] = useState(false)
+  const [activeIndex, setActiveIndex] = useState(0)
+  const [dropUp, setDropUp] = useState(false)
+  const rootRef = useRef(null)
+  const buttonRef = useRef(null)
+  const typeaheadRef = useRef({ text: '', at: 0 })
+  const listId = useId()
+  const selectedIndex = Math.max(0, options.findIndex(o => o.value === value))
+  const current = options[selectedIndex]
+
+  const openPanel = (index = selectedIndex) => {
+    // Flip above the button when there isn't room below (e.g. card edit
+    // near the bottom of the screen) but there is room above.
+    const rect = buttonRef.current?.getBoundingClientRect()
+    if (rect) {
+      const panelHeight = options.length * 42 + 14
+      setDropUp(rect.bottom + panelHeight > window.innerHeight - 12 && rect.top > panelHeight)
+    }
+    setActiveIndex(index)
+    setOpen(true)
+  }
+  const close = (refocus = false) => {
+    setOpen(false)
+    if (refocus) buttonRef.current?.focus()
+  }
+  const choose = (index) => {
+    onChange(options[index].value)
+    close(true)
+  }
+
+  useEffect(() => {
+    if (!open) return undefined
+    const onPointerDown = (e) => {
+      if (rootRef.current && !rootRef.current.contains(e.target)) setOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => document.removeEventListener('pointerdown', onPointerDown)
+  }, [open])
+
+  const onKeyDown = (e) => {
+    const last = options.length - 1
+    switch (e.key) {
+      case 'ArrowDown':
+        e.preventDefault()
+        if (open) setActiveIndex(i => Math.min(last, i + 1))
+        else openPanel()
+        break
+      case 'ArrowUp':
+        e.preventDefault()
+        if (open) setActiveIndex(i => Math.max(0, i - 1))
+        else openPanel()
+        break
+      case 'Home':
+        if (open) { e.preventDefault(); setActiveIndex(0) }
+        break
+      case 'End':
+        if (open) { e.preventDefault(); setActiveIndex(last) }
+        break
+      case 'Enter':
+      case ' ':
+        e.preventDefault()
+        if (open) choose(activeIndex)
+        else openPanel()
+        break
+      case 'Escape':
+        // stopPropagation so Escape closes only the dropdown, not e.g. the
+        // detail overlay the dropdown sits in.
+        if (open) { e.preventDefault(); e.stopPropagation(); close(true) }
+        break
+      case 'Tab':
+        if (open) setOpen(false)
+        break
+      default: {
+        // Type-ahead: jump to the next option starting with what's typed.
+        if (e.key.length !== 1 || e.metaKey || e.ctrlKey || e.altKey) break
+        const now = Date.now()
+        const buffer = now - typeaheadRef.current.at < 600 ? typeaheadRef.current.text + e.key : e.key
+        typeaheadRef.current = { text: buffer, at: now }
+        const start = open ? activeIndex + 1 : selectedIndex + 1
+        const order = options.map((_, i) => (start + i) % options.length)
+        const hit = order.find(i => options[i].label.toLowerCase().startsWith(buffer.toLowerCase()))
+        if (hit !== undefined) {
+          if (open) setActiveIndex(hit)
+          else onChange(options[hit].value)
+        }
+      }
+    }
+  }
+
+  return (
+    <div className={`dropdown dropdown-${variant}`} ref={rootRef}>
+      <button
+        type="button"
+        ref={buttonRef}
+        className="dropdown-button"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={listId}
+        aria-activedescendant={open ? `${listId}-${activeIndex}` : undefined}
+        aria-label={`${ariaLabel}: ${current.label}`}
+        onClick={() => (open ? close() : openPanel())}
+        onKeyDown={onKeyDown}
+        onKeyUp={(e) => { if (e.key === ' ') e.preventDefault() }}
+      >
+        <span className="dropdown-label">{current.label}</span>
+        <svg className="dropdown-chevron" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" focusable="false">
+          <path d="M3 5.25 7 9.25 11 5.25" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>
+      {open && (
+        <ul
+          className={`dropdown-panel${dropUp ? ' dropdown-panel-up' : ''}`}
+          id={listId}
+          role="listbox"
+          aria-label={ariaLabel}
+        >
+          {options.map((option, i) => (
+            <li
+              key={option.value}
+              id={`${listId}-${i}`}
+              role="option"
+              aria-selected={i === selectedIndex}
+              className={[
+                'dropdown-option',
+                i === selectedIndex ? 'dropdown-option-selected' : '',
+                i === activeIndex ? 'dropdown-option-active' : '',
+              ].join(' ')}
+              onMouseEnter={() => setActiveIndex(i)}
+              onClick={() => choose(i)}
+            >
+              <span className="dropdown-check" aria-hidden="true">{i === selectedIndex ? '✓' : ''}</span>
+              <span className="dropdown-option-label">{option.label}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   )
 }
 
@@ -1121,18 +1271,14 @@ function App() {
                 </label>
 
                 <div className="field-row">
-                  <label className="field">
+                  <div className="field">
                     <span>Status</span>
-                    <select value={editFields.status} onChange={(e) => setEditFields({ ...editFields, status: e.target.value })}>
-                      {STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
-                    </select>
-                  </label>
-                  <label className="field">
+                    <Dropdown value={editFields.status} options={STATUS_OPTIONS} ariaLabel="Status" onChange={(v) => setEditFields({ ...editFields, status: v })} />
+                  </div>
+                  <div className="field">
                     <span>Type</span>
-                    <select value={editFields.type} onChange={(e) => setEditFields({ ...editFields, type: e.target.value })}>
-                      {TYPES.map(t => <option key={t} value={t}>{t}</option>)}
-                    </select>
-                  </label>
+                    <Dropdown value={editFields.type} options={TYPE_OPTIONS} ariaLabel="Type" onChange={(v) => setEditFields({ ...editFields, type: v })} />
+                  </div>
                   <label className="field field-narrow">
                     <span>Chapter</span>
                     <input type="number" step="0.1" min="0" value={editFields.current_chapter} onChange={(e) => setEditFields({ ...editFields, current_chapter: e.target.value })} />
@@ -1228,22 +1374,18 @@ function App() {
             </div>
 
             <div className="field-row">
-              <label className="field">
+              <div className="field">
                 <span>Type</span>
-                <select value={type} onChange={(e) => setType(e.target.value)}>
-                  {TYPES.map(t => <option key={t} value={t}>{t}</option>)}
-                </select>
-              </label>
+                <Dropdown value={type} options={TYPE_OPTIONS} ariaLabel="Type" onChange={setType} />
+              </div>
               <label className="field field-narrow">
                 <span>Chapter</span>
                 <input type="number" step="0.1" min="0" value={chapter} onChange={(e) => setChapter(e.target.value)} required />
               </label>
-              <label className="field">
+              <div className="field">
                 <span>Status</span>
-                <select value={status} onChange={(e) => setStatus(e.target.value)}>
-                  {STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
-                </select>
-              </label>
+                <Dropdown value={status} options={STATUS_OPTIONS} ariaLabel="Status" onChange={setStatus} />
+              </div>
             </div>
 
             <div className="links-editor">
@@ -1281,14 +1423,10 @@ function App() {
             <button type="button" aria-pressed={viewMode === 'grid'} className={viewMode === 'grid' ? 'segmented-active' : ''} onClick={() => setViewMode('grid')}>Covers</button>
             <button type="button" aria-pressed={viewMode === 'list'} className={viewMode === 'list' ? 'segmented-active' : ''} onClick={() => setViewMode('list')}>List</button>
           </div>
-          <label className="sort">
-            <span>Sort by</span>
-            <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} aria-label="Sort shelf by">
-              {SORT_OPTIONS.map(option => (
-                <option key={option.value} value={option.value}>{option.label}</option>
-              ))}
-            </select>
-          </label>
+          <div className="sort">
+            <span aria-hidden="true">Sort by</span>
+            <Dropdown value={sortBy} options={SORT_OPTIONS} ariaLabel="Sort shelf by" variant="sort" onChange={setSortBy} />
+          </div>
           <button
             type="button"
             className={`filters-toggle${activeFilterCount > 0 ? ' filters-toggle-active' : ''}`}
@@ -1449,23 +1587,19 @@ function App() {
                         <input type="text" value={editFields.reading_url || ''} onChange={(e) => setEditFields({ ...editFields, reading_url: e.target.value })} />
                       </label>
                       <div className="field-row">
-                        <label className="field">
+                        <div className="field">
                           <span>Type</span>
-                          <select value={editFields.type} onChange={(e) => setEditFields({ ...editFields, type: e.target.value })}>
-                            {TYPES.map(t => <option key={t} value={t}>{t}</option>)}
-                          </select>
-                        </label>
+                          <Dropdown value={editFields.type} options={TYPE_OPTIONS} ariaLabel="Type" onChange={(v) => setEditFields({ ...editFields, type: v })} />
+                        </div>
                         <label className="field field-narrow">
                           <span>Chapter</span>
                           <input type="number" step="0.1" min="0" value={editFields.current_chapter} onChange={(e) => setEditFields({ ...editFields, current_chapter: e.target.value })} />
                         </label>
                       </div>
-                      <label className="field">
+                      <div className="field">
                         <span>Status</span>
-                        <select value={editFields.status} onChange={(e) => setEditFields({ ...editFields, status: e.target.value })}>
-                          {STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
-                        </select>
-                      </label>
+                        <Dropdown value={editFields.status} options={STATUS_OPTIONS} ariaLabel="Status" onChange={(v) => setEditFields({ ...editFields, status: v })} />
+                      </div>
                       <div className="card-edit-actions">
                         <button type="button" className="btn btn-ghost btn-small" onClick={() => setEditingId(null)}>Cancel</button>
                         <button type="button" className="btn btn-primary btn-small" onClick={() => handleSaveCardEdits(item)} disabled={uploading}>Save</button>
